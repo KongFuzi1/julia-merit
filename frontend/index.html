@@ -1,12 +1,677 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Merit Invoice Importer</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Merit Invoice Importer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body>
-    <h1>Merit Invoice Importer</h1>
-    <p>Frontend coming soon.</p>
+<body class="bg-gray-50 min-h-screen font-sans text-gray-900">
+
+<!-- ========== UPLOAD STATE ========== -->
+<section id="state-upload" class="flex items-center justify-center min-h-screen p-6">
+  <div id="drop-zone"
+       class="w-full max-w-xl border-2 border-dashed border-gray-300 rounded-lg p-16 text-center cursor-pointer hover:border-blue-400 hover:bg-blue-50 transition-colors"
+       tabindex="0" role="button" aria-label="Upload invoice PDF">
+    <svg class="mx-auto h-12 w-12 text-gray-400 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+            d="M12 16V4m0 0l-4 4m4-4l4 4M4 20h16"/>
+    </svg>
+    <p class="text-base font-medium text-gray-700">Drop invoice PDF here</p>
+    <p class="text-xs text-gray-500 mt-1">or click to browse (max 10 MB)</p>
+    <input id="file-input" type="file" accept=".pdf,application/pdf" class="hidden">
+  </div>
+  <div id="upload-error" class="hidden mt-4 text-sm text-red-600 text-center" role="alert"></div>
+</section>
+
+<!-- ========== EXTRACTING STATE ========== -->
+<section id="state-extracting" class="hidden flex items-center justify-center min-h-screen p-6">
+  <div class="text-center">
+    <div class="inline-block h-10 w-10 animate-spin rounded-full border-4 border-gray-300 border-t-blue-600 mb-4" role="status" aria-busy="true"></div>
+    <p class="text-base font-medium text-gray-700">Extracting invoice data...</p>
+  </div>
+</section>
+
+<!-- ========== REVIEW STATE (split-screen) ========== -->
+<section id="state-review" class="hidden min-h-screen">
+  <!-- Info banner (extraction failed — manual mode) -->
+  <div id="banner-info" class="hidden bg-blue-50 border-b border-blue-200 px-6 py-3 text-sm text-blue-800" role="alert">
+    Could not extract invoice data. Please fill the form manually.
+  </div>
+  <!-- Error banner (Merit rejection) -->
+  <div id="banner-error" class="hidden bg-red-50 border-b border-red-200 px-6 py-3 text-sm text-red-800" role="alert">
+    <span id="banner-error-text"></span>
+  </div>
+
+  <div class="flex h-screen">
+    <!-- PDF viewer (left) -->
+    <div class="w-1/2 bg-white border-r border-gray-200 flex flex-col">
+      <div class="px-4 py-2 border-b border-gray-200 text-xs text-gray-500 font-medium">PDF Preview</div>
+      <iframe id="pdf-viewer" class="flex-1 w-full" title="Invoice PDF preview"></iframe>
+      <div id="pdf-placeholder" class="flex-1 flex items-center justify-center text-sm text-gray-400">
+        No PDF loaded
+      </div>
+    </div>
+
+    <!-- Form (right) -->
+    <div class="w-1/2 overflow-y-auto">
+      <form id="invoice-form" class="p-6 space-y-6" novalidate>
+
+        <!-- Invoice type badge + toggle -->
+        <div class="flex items-center gap-3">
+          <span id="type-badge" class="inline-block px-3 py-1 rounded-full text-sm font-semibold bg-blue-100 text-blue-800">Sales Invoice</span>
+          <label class="text-xs text-gray-500 flex items-center gap-2 cursor-pointer select-none">
+            <input id="type-toggle" type="checkbox" class="rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+            <span id="type-toggle-label">Switch to Purchase</span>
+          </label>
+        </div>
+
+        <!-- Vendor/Customer section -->
+        <fieldset>
+          <legend id="party-legend" class="text-base font-medium text-gray-900 mb-3">Customer Details</legend>
+          <div class="grid grid-cols-2 gap-4">
+            <div>
+              <label for="party-name" class="block text-xs text-gray-500 mb-1">Name <span class="text-red-500">*</span></label>
+              <input id="party-name" type="text" required
+                     class="w-full border border-gray-200 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+            </div>
+            <div>
+              <label for="party-regno" class="block text-xs text-gray-500 mb-1">Reg. No</label>
+              <input id="party-regno" type="text"
+                     class="w-full border border-gray-200 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+            </div>
+            <div>
+              <label for="party-vatregno" class="block text-xs text-gray-500 mb-1">VAT Reg. No</label>
+              <input id="party-vatregno" type="text"
+                     class="w-full border border-gray-200 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+            </div>
+            <div>
+              <label for="party-country" class="block text-xs text-gray-500 mb-1">Country Code <span class="text-red-500">*</span></label>
+              <input id="party-country" type="text" required maxlength="2" placeholder="EE"
+                     class="w-full border border-gray-200 rounded px-3 py-2 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+            </div>
+            <div class="col-span-2">
+              <label for="party-address" class="block text-xs text-gray-500 mb-1">Address</label>
+              <input id="party-address" type="text"
+                     class="w-full border border-gray-200 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+            </div>
+          </div>
+        </fieldset>
+
+        <!-- Invoice details -->
+        <fieldset>
+          <legend class="text-base font-medium text-gray-900 mb-3">Invoice Details</legend>
+          <div class="grid grid-cols-3 gap-4">
+            <div>
+              <label for="invoice-no" class="block text-xs text-gray-500 mb-1"><span id="invoice-no-label">Invoice No</span> <span class="text-red-500">*</span></label>
+              <input id="invoice-no" type="text" required
+                     class="w-full border border-gray-200 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+            </div>
+            <div>
+              <label for="doc-date" class="block text-xs text-gray-500 mb-1">Date <span class="text-red-500">*</span></label>
+              <input id="doc-date" type="date" required
+                     class="w-full border border-gray-200 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+            </div>
+            <div>
+              <label for="due-date" class="block text-xs text-gray-500 mb-1">Due Date</label>
+              <input id="due-date" type="date"
+                     class="w-full border border-gray-200 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+            </div>
+            <div>
+              <label for="currency" class="block text-xs text-gray-500 mb-1">Currency</label>
+              <input id="currency" type="text" value="EUR" maxlength="4"
+                     class="w-full border border-gray-200 rounded px-3 py-2 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+            </div>
+            <div>
+              <label for="ref-no" class="block text-xs text-gray-500 mb-1">Reference No</label>
+              <input id="ref-no" type="text"
+                     class="w-full border border-gray-200 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+            </div>
+            <div id="bank-account-wrap">
+              <label for="bank-account" class="block text-xs text-gray-500 mb-1">Bank Account</label>
+              <input id="bank-account" type="text"
+                     class="w-full border border-gray-200 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+            </div>
+          </div>
+        </fieldset>
+
+        <!-- Line items -->
+        <fieldset>
+          <legend class="text-base font-medium text-gray-900 mb-3">Line Items</legend>
+          <table class="w-full text-sm">
+            <thead>
+              <tr class="text-xs text-gray-500 text-left">
+                <th class="pb-2 pr-2 font-medium">Description <span class="text-red-500">*</span></th>
+                <th class="pb-2 pr-2 font-medium w-20">Qty</th>
+                <th class="pb-2 pr-2 font-medium w-24">Price</th>
+                <th class="pb-2 pr-2 font-medium w-36">VAT %</th>
+                <th class="pb-2 font-medium w-20 text-right">Sum</th>
+                <th class="pb-2 w-8"></th>
+              </tr>
+            </thead>
+            <tbody id="line-items"></tbody>
+          </table>
+          <button type="button" id="add-row-btn" class="mt-2 text-blue-600 text-xs font-medium hover:text-blue-800">+ Add Row</button>
+        </fieldset>
+
+        <!-- Totals -->
+        <div class="border-t border-gray-200 pt-4 space-y-1 text-sm">
+          <div class="flex justify-between">
+            <span class="text-gray-500">Subtotal (excl. VAT)</span>
+            <span id="total-excl" class="font-medium">0.00</span>
+          </div>
+          <div id="vat-breakdown"></div>
+          <div class="flex justify-between border-t border-gray-200 pt-2 mt-2">
+            <span class="text-gray-700 font-medium">Total (incl. VAT)</span>
+            <span id="total-incl" class="font-semibold">0.00</span>
+          </div>
+        </div>
+
+        <!-- Submit -->
+        <button type="submit" id="submit-btn" disabled
+                class="w-full py-3 rounded-lg text-sm font-medium text-white bg-gray-300 cursor-not-allowed transition-colors">
+          Submit to Merit Aktiva
+        </button>
+      </form>
+    </div>
+  </div>
+</section>
+
+<!-- ========== SUCCESS STATE ========== -->
+<section id="state-success" class="hidden flex items-center justify-center min-h-screen p-6">
+  <div class="text-center">
+    <svg class="mx-auto h-12 w-12 text-green-600 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+    </svg>
+    <p class="text-base font-medium text-green-600" id="success-message">Invoice saved to Merit Aktiva</p>
+    <p class="text-lg font-semibold text-gray-900 mt-2" id="success-id"></p>
+    <p class="text-xs text-gray-500 mt-4">Returning to upload...</p>
+  </div>
+</section>
+
+<script src="api.js"></script>
+<script>
+// ============================================================
+// State machine
+// ============================================================
+const STATES = ['upload', 'extracting', 'review', 'success'];
+let currentState = 'upload';
+let currentFile = null; // File object for PDF blob
+let pdfBlobUrl = null;
+let taxRates = [];       // from GET /api/taxes
+let invoiceType = 'sales';
+let isManualMode = false;
+
+function setState(next) {
+  STATES.forEach(s => {
+    document.getElementById('state-' + s).classList.toggle('hidden', s !== next);
+  });
+  currentState = next;
+}
+
+// ============================================================
+// Init: fetch tax rates, wire events
+// ============================================================
+document.addEventListener('DOMContentLoaded', async () => {
+  try {
+    taxRates = await fetchTaxRates();
+    // Deduplicate by percentage, keep first entry per pct
+    const seen = new Set();
+    taxRates = taxRates.filter(r => {
+      const key = r.percentage;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    // Sort descending by percentage
+    taxRates.sort((a, b) => parseFloat(b.percentage) - parseFloat(a.percentage));
+  } catch (e) {
+    console.error('Failed to load tax rates:', e);
+  }
+
+  wireDropZone();
+  wireForm();
+  addLineItemRow(); // start with one empty row
+  setState('upload');
+});
+
+// ============================================================
+// Drop zone
+// ============================================================
+function wireDropZone() {
+  const zone = document.getElementById('drop-zone');
+  const input = document.getElementById('file-input');
+  const errEl = document.getElementById('upload-error');
+
+  zone.addEventListener('click', () => input.click());
+  zone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
+
+  zone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    zone.classList.add('border-blue-400', 'bg-blue-50');
+  });
+  zone.addEventListener('dragleave', () => {
+    zone.classList.remove('border-blue-400', 'bg-blue-50');
+  });
+  zone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    zone.classList.remove('border-blue-400', 'bg-blue-50');
+    const file = e.dataTransfer.files[0];
+    if (file) handleFile(file);
+  });
+
+  input.addEventListener('change', () => {
+    if (input.files[0]) handleFile(input.files[0]);
+    input.value = '';
+  });
+
+  function handleFile(file) {
+    errEl.classList.add('hidden');
+
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      showUploadError('Only PDF files are accepted.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      showUploadError('File too large. Maximum 10 MB.');
+      return;
+    }
+
+    currentFile = file;
+    startExtraction(file);
+  }
+
+  function showUploadError(msg) {
+    errEl.textContent = msg;
+    errEl.classList.remove('hidden');
+    setTimeout(() => errEl.classList.add('hidden'), 3000);
+  }
+}
+
+// ============================================================
+// Extraction
+// ============================================================
+async function startExtraction(file) {
+  setState('extracting');
+  isManualMode = false;
+
+  try {
+    const result = await parseInvoice(file);
+    invoiceType = result.invoice_type || 'sales';
+    populateForm(result.data);
+    showReview(false);
+  } catch (err) {
+    // Extraction failed — manual mode
+    console.warn('Extraction failed:', err);
+    invoiceType = 'sales';
+    resetForm();
+    showReview(true);
+  }
+}
+
+function showReview(manual) {
+  isManualMode = manual;
+  setState('review');
+
+  document.getElementById('banner-info').classList.toggle('hidden', !manual);
+  document.getElementById('banner-error').classList.add('hidden');
+
+  // PDF viewer
+  if (currentFile) {
+    if (pdfBlobUrl) URL.revokeObjectURL(pdfBlobUrl);
+    pdfBlobUrl = URL.createObjectURL(currentFile);
+    document.getElementById('pdf-viewer').src = pdfBlobUrl;
+    document.getElementById('pdf-viewer').classList.remove('hidden');
+    document.getElementById('pdf-placeholder').classList.add('hidden');
+  } else {
+    document.getElementById('pdf-viewer').classList.add('hidden');
+    document.getElementById('pdf-placeholder').classList.remove('hidden');
+  }
+
+  updateInvoiceTypeUI();
+  recalcTotals();
+  validateForm();
+}
+
+// ============================================================
+// Invoice type toggle
+// ============================================================
+function updateInvoiceTypeUI() {
+  const badge = document.getElementById('type-badge');
+  const toggle = document.getElementById('type-toggle');
+  const toggleLabel = document.getElementById('type-toggle-label');
+  const legend = document.getElementById('party-legend');
+  const invoiceNoLabel = document.getElementById('invoice-no-label');
+  const bankWrap = document.getElementById('bank-account-wrap');
+
+  const isSales = invoiceType === 'sales';
+  toggle.checked = !isSales;
+
+  badge.textContent = isSales ? 'Sales Invoice' : 'Purchase Invoice';
+  badge.className = 'inline-block px-3 py-1 rounded-full text-sm font-semibold ' +
+    (isSales ? 'bg-blue-100 text-blue-800' : 'bg-violet-100 text-violet-800');
+  toggleLabel.textContent = isSales ? 'Switch to Purchase' : 'Switch to Sales';
+  legend.textContent = isSales ? 'Customer Details' : 'Vendor Details';
+  invoiceNoLabel.textContent = isSales ? 'Invoice No' : 'Bill No';
+  bankWrap.classList.toggle('hidden', isSales);
+}
+
+// ============================================================
+// Form population & reset
+// ============================================================
+function populateForm(data) {
+  if (!data) { resetForm(); return; }
+
+  document.getElementById('invoice-no').value = data.invoice_number || '';
+  document.getElementById('doc-date').value = data.doc_date || '';
+  document.getElementById('due-date').value = data.due_date || '';
+  document.getElementById('currency').value = data.currency || 'EUR';
+  document.getElementById('ref-no').value = data.reference_number || '';
+  document.getElementById('bank-account').value = data.bank_account || '';
+
+  const p = data.vendor_or_customer || {};
+  document.getElementById('party-name').value = p.name || '';
+  document.getElementById('party-regno').value = p.reg_no || '';
+  document.getElementById('party-vatregno').value = p.vat_reg_no || '';
+  document.getElementById('party-country').value = p.country_code || '';
+  document.getElementById('party-address').value = p.address || '';
+
+  // Line items
+  clearLineItems();
+  if (data.line_items && data.line_items.length > 0) {
+    data.line_items.forEach(item => addLineItemRow(item));
+  } else {
+    addLineItemRow();
+  }
+}
+
+function resetForm() {
+  document.getElementById('invoice-no').value = '';
+  document.getElementById('doc-date').value = '';
+  document.getElementById('due-date').value = '';
+  document.getElementById('currency').value = 'EUR';
+  document.getElementById('ref-no').value = '';
+  document.getElementById('bank-account').value = '';
+  document.getElementById('party-name').value = '';
+  document.getElementById('party-regno').value = '';
+  document.getElementById('party-vatregno').value = '';
+  document.getElementById('party-country').value = '';
+  document.getElementById('party-address').value = '';
+  clearLineItems();
+  addLineItemRow();
+}
+
+// ============================================================
+// Line items
+// ============================================================
+function clearLineItems() {
+  document.getElementById('line-items').innerHTML = '';
+}
+
+function addLineItemRow(data) {
+  const tbody = document.getElementById('line-items');
+  const tr = document.createElement('tr');
+  tr.className = 'line-row';
+
+  const vatOptions = taxRates.map(r =>
+    `<option value="${r.percentage}" ${data && String(data.vat_percentage) === String(r.percentage) ? 'selected' : ''}>${r.percentage}% - ${r.code}</option>`
+  ).join('');
+
+  // Default VAT: if we have tax rates, pick one that looks like the standard rate
+  let defaultVat = '';
+  if (!data && taxRates.length > 0) {
+    const standard = taxRates.find(r => r.percentage === '22') || taxRates.find(r => r.percentage === '20') || taxRates[0];
+    if (standard) defaultVat = standard.percentage;
+  }
+  const selectedVat = data ? (data.vat_percentage || '') : defaultVat;
+
+  tr.innerHTML = `
+    <td class="pr-2 pb-2">
+      <input type="text" class="li-desc w-full border border-gray-200 rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" value="${esc(data?.description)}" required>
+    </td>
+    <td class="pr-2 pb-2">
+      <input type="text" inputmode="decimal" class="li-qty w-full border border-gray-200 rounded px-2 py-1.5 text-sm text-right focus:outline-none focus:ring-2 focus:ring-blue-500" value="${esc(data?.quantity, '1')}">
+    </td>
+    <td class="pr-2 pb-2">
+      <input type="text" inputmode="decimal" class="li-price w-full border border-gray-200 rounded px-2 py-1.5 text-sm text-right focus:outline-none focus:ring-2 focus:ring-blue-500" value="${esc(data?.price, '0')}">
+    </td>
+    <td class="pr-2 pb-2">
+      <select class="li-vat w-full border border-gray-200 rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+        <option value="">--</option>
+        ${vatOptions}
+      </select>
+    </td>
+    <td class="pb-2 text-right">
+      <span class="li-sum text-sm text-gray-700">0.00</span>
+    </td>
+    <td class="pb-2 text-center">
+      <button type="button" class="li-remove text-gray-400 hover:text-red-600 text-lg leading-none px-1" title="Remove row">&times;</button>
+    </td>
+  `;
+
+  // Set VAT select value after inserting into DOM
+  tbody.appendChild(tr);
+  const vatSelect = tr.querySelector('.li-vat');
+  if (selectedVat !== '') vatSelect.value = String(selectedVat);
+
+  // Wire events
+  tr.querySelector('.li-qty').addEventListener('input', () => { recalcRow(tr); recalcTotals(); });
+  tr.querySelector('.li-price').addEventListener('input', () => { recalcRow(tr); recalcTotals(); });
+  tr.querySelector('.li-vat').addEventListener('change', () => { recalcTotals(); validateForm(); });
+  tr.querySelector('.li-desc').addEventListener('input', () => validateForm());
+  tr.querySelector('.li-remove').addEventListener('click', () => {
+    if (document.querySelectorAll('.line-row').length > 1) {
+      tr.remove();
+      recalcTotals();
+      validateForm();
+    }
+  });
+
+  recalcRow(tr);
+  recalcTotals();
+  validateForm();
+}
+
+function esc(val, fallback) {
+  if (val == null || val === '') return fallback || '';
+  return String(val).replace(/"/g, '&quot;');
+}
+
+function recalcRow(tr) {
+  const qty = parseFloat(tr.querySelector('.li-qty').value) || 0;
+  const price = parseFloat(tr.querySelector('.li-price').value) || 0;
+  const sum = (qty * price).toFixed(2);
+  tr.querySelector('.li-sum').textContent = sum;
+}
+
+function recalcTotals() {
+  let totalExcl = 0;
+  const vatSums = {}; // pct -> vat amount
+
+  document.querySelectorAll('.line-row').forEach(tr => {
+    const qty = parseFloat(tr.querySelector('.li-qty').value) || 0;
+    const price = parseFloat(tr.querySelector('.li-price').value) || 0;
+    const vatPct = parseFloat(tr.querySelector('.li-vat').value) || 0;
+    const rowTotal = qty * price;
+    totalExcl += rowTotal;
+    const vatAmt = rowTotal * vatPct / 100;
+    if (vatPct > 0) {
+      vatSums[vatPct] = (vatSums[vatPct] || 0) + vatAmt;
+    }
+  });
+
+  document.getElementById('total-excl').textContent = totalExcl.toFixed(2);
+
+  // VAT breakdown
+  const breakdownEl = document.getElementById('vat-breakdown');
+  breakdownEl.innerHTML = '';
+  let totalVat = 0;
+  Object.entries(vatSums).sort((a, b) => b[0] - a[0]).forEach(([pct, amt]) => {
+    totalVat += amt;
+    const row = document.createElement('div');
+    row.className = 'flex justify-between text-gray-500';
+    row.innerHTML = `<span>VAT ${pct}%</span><span>${amt.toFixed(2)}</span>`;
+    breakdownEl.appendChild(row);
+  });
+
+  document.getElementById('total-incl').textContent = (totalExcl + totalVat).toFixed(2);
+}
+
+// ============================================================
+// Validation
+// ============================================================
+function validateForm() {
+  const required = [
+    document.getElementById('party-name'),
+    document.getElementById('party-country'),
+    document.getElementById('invoice-no'),
+    document.getElementById('doc-date'),
+  ];
+
+  let valid = required.every(el => el.value.trim() !== '');
+
+  // At least one line item with description
+  const rows = document.querySelectorAll('.line-row');
+  const hasDesc = Array.from(rows).some(tr => tr.querySelector('.li-desc').value.trim() !== '');
+  valid = valid && hasDesc;
+
+  // All rows with description must have VAT selected
+  rows.forEach(tr => {
+    const desc = tr.querySelector('.li-desc').value.trim();
+    const vat = tr.querySelector('.li-vat').value;
+    if (desc && !vat) valid = false;
+  });
+
+  const btn = document.getElementById('submit-btn');
+  if (valid) {
+    btn.disabled = false;
+    btn.className = 'w-full py-3 rounded-lg text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 cursor-pointer transition-colors';
+  } else {
+    btn.disabled = true;
+    btn.className = 'w-full py-3 rounded-lg text-sm font-medium text-white bg-gray-300 cursor-not-allowed transition-colors';
+  }
+}
+
+// ============================================================
+// Form wiring
+// ============================================================
+function wireForm() {
+  // Type toggle
+  document.getElementById('type-toggle').addEventListener('change', (e) => {
+    const wasSales = invoiceType === 'sales';
+    invoiceType = wasSales ? 'purchase' : 'sales';
+    // Clear type-specific fields (FR29)
+    document.getElementById('party-name').value = '';
+    document.getElementById('party-regno').value = '';
+    document.getElementById('party-vatregno').value = '';
+    document.getElementById('party-country').value = '';
+    document.getElementById('party-address').value = '';
+    document.getElementById('bank-account').value = '';
+    updateInvoiceTypeUI();
+    validateForm();
+  });
+
+  // Re-validate on input
+  ['party-name', 'party-country', 'invoice-no', 'doc-date'].forEach(id => {
+    document.getElementById(id).addEventListener('input', () => validateForm());
+  });
+
+  // Add row button
+  document.getElementById('add-row-btn').addEventListener('click', () => {
+    addLineItemRow();
+  });
+
+  // Form submit
+  document.getElementById('invoice-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await submitToMerit();
+  });
+}
+
+// ============================================================
+// Submit
+// ============================================================
+async function submitToMerit() {
+  const btn = document.getElementById('submit-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="inline-block h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent mr-2 align-middle"></span>Submitting...';
+  btn.className = 'w-full py-3 rounded-lg text-sm font-medium text-white bg-blue-600 cursor-not-allowed transition-colors';
+
+  document.getElementById('banner-error').classList.add('hidden');
+
+  // Build payload matching ExtractedInvoice shape
+  const lineItems = [];
+  document.querySelectorAll('.line-row').forEach(tr => {
+    const desc = tr.querySelector('.li-desc').value.trim();
+    if (!desc) return;
+    lineItems.push({
+      description: desc,
+      quantity: tr.querySelector('.li-qty').value || '1',
+      price: tr.querySelector('.li-price').value || '0',
+      vat_percentage: tr.querySelector('.li-vat').value || '0',
+    });
+  });
+
+  // Calculate totals
+  let totalExcl = 0;
+  let totalVat = 0;
+  lineItems.forEach(item => {
+    const rowTotal = (parseFloat(item.quantity) || 0) * (parseFloat(item.price) || 0);
+    totalExcl += rowTotal;
+    totalVat += rowTotal * (parseFloat(item.vat_percentage) || 0) / 100;
+  });
+
+  const payload = {
+    invoice_type: invoiceType,
+    invoice_number: document.getElementById('invoice-no').value.trim() || null,
+    doc_date: document.getElementById('doc-date').value || null,
+    due_date: document.getElementById('due-date').value || null,
+    currency: document.getElementById('currency').value.trim() || null,
+    reference_number: document.getElementById('ref-no').value.trim() || null,
+    bank_account: document.getElementById('bank-account').value.trim() || null,
+    vendor_or_customer: {
+      name: document.getElementById('party-name').value.trim() || null,
+      reg_no: document.getElementById('party-regno').value.trim() || null,
+      vat_reg_no: document.getElementById('party-vatregno').value.trim() || null,
+      country_code: document.getElementById('party-country').value.trim().toUpperCase() || null,
+      address: document.getElementById('party-address').value.trim() || null,
+    },
+    line_items: lineItems,
+    total_amount: totalExcl.toFixed(2),
+    vat_amount: totalVat.toFixed(2),
+    total_with_vat: (totalExcl + totalVat).toFixed(2),
+  };
+
+  try {
+    const result = await submitInvoice(invoiceType, payload);
+    const id = result.invoice_id || result.bill_id || '';
+    const num = result.number || '';
+    const label = invoiceType === 'sales' ? 'Invoice' : 'Bill';
+
+    document.getElementById('success-message').textContent = `${label} saved to Merit Aktiva`;
+    document.getElementById('success-id').textContent = `${label} ID: ${id}${num ? ' (' + num + ')' : ''}`;
+
+    // Clean up
+    if (pdfBlobUrl) { URL.revokeObjectURL(pdfBlobUrl); pdfBlobUrl = null; }
+    currentFile = null;
+
+    setState('success');
+    setTimeout(() => {
+      resetForm();
+      invoiceType = 'sales';
+      updateInvoiceTypeUI();
+      setState('upload');
+    }, 3000);
+  } catch (err) {
+    const msg = err.message || 'Submission failed. Please check the form and try again.';
+    document.getElementById('banner-error-text').textContent = msg;
+    document.getElementById('banner-error').classList.remove('hidden');
+
+    // Re-enable button
+    btn.textContent = 'Submit to Merit Aktiva';
+    validateForm();
+  }
+}
+</script>
 </body>
 </html>
