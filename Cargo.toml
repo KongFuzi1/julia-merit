@@ -1,0 +1,51 @@
+[package]
+name = "julia-merit"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "julia-merit"
+path = "src/main.rs"
+
+[dependencies]
+# Web framework
+axum = { version = "0.8", features = ["multipart"] }
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["cors", "fs"] }
+
+# HTTP client
+reqwest = { version = "0.12", features = ["json"] }
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Crypto (Merit HMAC signing)
+hmac = "0.12"
+sha2 = "0.10"
+base64 = "0.22"
+
+# Date/time
+chrono = { version = "0.4", features = ["serde"] }
+
+# Decimal precision for financial amounts
+rust_decimal = { version = "1", features = ["serde-with-str"] }
+
+# Environment config
+dotenvy = "0.15"
+
+# URL encoding (Merit signature)
+urlencoding = "2"
+
+# Error handling
+thiserror = "2"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
+
+# Credential safety
+secrecy = { version = "0.10", features = ["serde"] }
+
+# Async trait (for extraction/merit traits)
+async-trait = "0.1"
