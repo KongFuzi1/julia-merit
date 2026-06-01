@@ -3,7 +3,7 @@ pub enum MeritError {
     #[error("Merit API request failed: {0}")]
     RequestFailed(String),
 
-    #[error("Merit rejected the invoice: {0}")]
+    #[error("{0}")]
     Rejected(String),
 
     #[error("Merit returned an unexpected response (HTTP {status}): {body}")]
@@ -17,6 +17,19 @@ pub enum MeritError {
 
     #[error("Merit API request timed out. Please try again.")]
     Timeout,
+}
+
+impl MeritError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            MeritError::Rejected(_) => "merit_rejected",
+            MeritError::AuthFailed => "merit_auth",
+            MeritError::RateLimited => "merit_rate_limited",
+            MeritError::Timeout => "merit_timeout",
+            MeritError::RequestFailed(_) => "merit_request_failed",
+            MeritError::UnexpectedResponse { .. } => "merit_unexpected",
+        }
+    }
 }
 
 impl From<reqwest::Error> for MeritError {

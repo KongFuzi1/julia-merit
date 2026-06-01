@@ -6,7 +6,7 @@ use std::time::Duration;
 use tracing::{debug, info, warn};
 
 use super::error::ExtractionError;
-use super::types::{ExtractedInvoice, ExtractionInput};
+use super::types::{ExtractedInvoice, ExtractionInput, ExtractionResult, UsageMetadata};
 use super::InvoiceExtractor;
 
 pub struct AnthropicExtractor {
@@ -19,7 +19,7 @@ pub struct AnthropicExtractor {
 impl AnthropicExtractor {
     pub fn new(api_key: SecretString, model: String, prompt: String) -> Self {
         let client = Client::builder()
-            .timeout(Duration::from_secs(30))
+            .timeout(Duration::from_secs(60))
             .build()
             .expect("failed to build HTTP client");
 
@@ -34,7 +34,7 @@ impl AnthropicExtractor {
 
 #[async_trait::async_trait]
 impl InvoiceExtractor for AnthropicExtractor {
-    async fn extract(&self, input: ExtractionInput<'_>) -> Result<ExtractedInvoice, ExtractionError> {
+    async fn extract(&self, input: ExtractionInput<'_>) -> Result<ExtractionResult, ExtractionError> {
         if self.api_key.expose_secret().is_empty() {
             return Err(ExtractionError::NoApiKey);
         }
@@ -74,12 +74,24 @@ impl InvoiceExtractor for AnthropicExtractor {
 
         let status = response.status();
         let body = response.text().await?;
-
         let elapsed = start.elapsed();
+
         info!(status = %status, duration_ms = elapsed.as_millis() as u64, "AI extraction response");
 
         if !status.is_success() {
             warn!(status = %status, "AI extraction failed");
+            debug!(body = %body, "Anthropic error response");
+
+            if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                return Err(ExtractionError::RateLimited(
+                    "Anthropic rate limit exceeded. Wait a moment before retrying.".into()
+                ));
+            }
+            if status == reqwest::StatusCode::UNAUTHORIZED {
+                return Err(ExtractionError::AuthError(
+                    "Anthropic API key is invalid.".into()
+                ));
+            }
             return Err(ExtractionError::RequestFailed(format!(
                 "Anthropic API returned {status}"
             )));
@@ -87,6 +99,20 @@ impl InvoiceExtractor for AnthropicExtractor {
 
         let api_response: AnthropicResponse = serde_json::from_str(&body)
             .map_err(|e| ExtractionError::InvalidJson(format!("response parse error: {e}")))?;
+
+        // Extract usage metadata
+        let usage_meta = UsageMetadata {
+            input_tokens: api_response.usage.as_ref().map(|u| u.input_tokens).unwrap_or(0),
+            output_tokens: api_response.usage.as_ref().map(|u| u.output_tokens).unwrap_or(0),
+            model: api_response.model.unwrap_or_else(|| self.model.clone()),
+            duration_ms: elapsed.as_millis() as u64,
+        };
+
+        info!(
+            input_tokens = usage_meta.input_tokens,
+            output_tokens = usage_meta.output_tokens,
+            "Anthropic token usage"
+        );
 
         let text = api_response
             .content
@@ -105,7 +131,7 @@ impl InvoiceExtractor for AnthropicExtractor {
         // Strip markdown fences if present
         let json_str = strip_markdown_fences(&text);
 
-        let invoice: ExtractedInvoice = serde_json::from_str(json_str)
+        let mut invoice: ExtractedInvoice = serde_json::from_str(json_str)
             .map_err(|e| ExtractionError::InvalidJson(format!("invoice parse error: {e}")))?;
 
         // FR13: extraction is failed if missing both invoice number and all line items
@@ -113,13 +139,18 @@ impl InvoiceExtractor for AnthropicExtractor {
             return Err(ExtractionError::EmptyResult);
         }
 
+        super::fill_due_date(&mut invoice);
+
         info!(
             invoice_type = %invoice.invoice_type,
             line_items = invoice.line_items.len(),
             "extraction succeeded"
         );
 
-        Ok(invoice)
+        Ok(ExtractionResult {
+            invoice,
+            usage: usage_meta,
+        })
     }
 }
 
@@ -174,6 +205,16 @@ struct DocumentSource<'a> {
 #[derive(Deserialize)]
 struct AnthropicResponse {
     content: Vec<ResponseBlock>,
+    #[serde(default)]
+    usage: Option<AnthropicUsage>,
+    #[serde(default)]
+    model: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AnthropicUsage {
+    input_tokens: u64,
+    output_tokens: u64,
 }
 
 #[derive(Deserialize)]

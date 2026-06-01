@@ -99,7 +99,16 @@ impl MeritHttpClient {
             429 => return Err(MeritError::RateLimited),
             401 => return Err(MeritError::AuthFailed),
             400 if response_body.is_empty() => return Err(MeritError::AuthFailed),
-            400 => return Err(MeritError::Rejected(response_body)),
+            400 => {
+                let msg = extract_merit_error_message(&response_body);
+                warn!(
+                    endpoint,
+                    error_message = %msg,
+                    raw_body = %response_body,
+                    "Merit rejected request with 400"
+                );
+                return Err(MeritError::Rejected(msg));
+            }
             200 => {
                 // Merit returns 200 for success AND for some errors (200 + stacktrace).
                 // Always parse the body — never trust the status alone.

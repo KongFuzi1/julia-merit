@@ -11,6 +11,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::routing::{get, post};
 use secrecy::ExposeSecret;
+use tokio::sync::RwLock;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::services::ServeDir;
 use tracing::{error, info, warn};
@@ -20,11 +21,17 @@ use crate::extraction::InvoiceExtractor;
 use crate::merit::AccountingClient;
 use crate::merit::types::TaxEntry;
 
+pub enum TaxCacheStatus {
+    Loading,
+    Loaded(Vec<TaxEntry>),
+    Failed(String),
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub extractor: Arc<dyn InvoiceExtractor>,
     pub accounting: Arc<dyn AccountingClient>,
-    pub tax_cache: Arc<Vec<TaxEntry>>,
+    pub tax_cache: Arc<RwLock<TaxCacheStatus>>,
 }
 
 #[tokio::main]
@@ -43,37 +50,14 @@ async fn main() {
 
     info!("starting julia-merit invoice importer");
 
-    // 3. Construct Merit client and fetch tax cache
-    let merit_client = merit::client::MeritHttpClient::new(
+    // 3. Construct Merit client (tax cache fetch happens after server binds)
+    let merit_client: Arc<dyn AccountingClient> = Arc::new(merit::client::MeritHttpClient::new(
         config.merit.base_url,
         config.merit.api_id,
         config.merit.api_key,
-    );
+    ));
 
-    info!("fetching tax rates from Merit...");
-    let tax_cache = match merit_client.get_taxes().await {
-        Ok(taxes) => {
-            if taxes.is_empty() {
-                error!("Merit returned zero tax rates — cannot proceed");
-                std::process::exit(1);
-            }
-            info!(count = taxes.len(), "tax rates loaded from Merit:");
-            for tax in &taxes {
-                info!(
-                    id = %tax.id,
-                    code = %tax.code,
-                    name = %tax.name,
-                    pct = %tax.tax_pct,
-                    "  tax rate"
-                );
-            }
-            taxes
-        }
-        Err(e) => {
-            error!(error = %e, "failed to fetch tax rates from Merit — cannot start");
-            std::process::exit(1);
-        }
-    };
+    let tax_cache: Arc<RwLock<TaxCacheStatus>> = Arc::new(RwLock::new(TaxCacheStatus::Loading));
 
     // 4. Load extraction prompt
     let prompt = match std::fs::read_to_string(&config.prompt_file) {
@@ -99,23 +83,37 @@ async fn main() {
         }
     };
 
-    // 5. Check Anthropic API key
-    if config.extraction.api_key.expose_secret().is_empty() {
-        warn!("ANTHROPIC_API_KEY is not set — AI extraction will not be available. The /api/parse endpoint will return an error until a key is configured.");
-    }
+    // 5. Construct extraction provider based on config
+    let extractor: Arc<dyn InvoiceExtractor> = match config.extraction.provider.as_str() {
+        "gemini" => {
+            if config.extraction.gemini_api_key.expose_secret().is_empty() {
+                warn!("GEMINI_API_KEY is not set — AI extraction will not be available.");
+            }
+            info!(model = %config.extraction.gemini_model, "using Gemini extraction provider");
+            Arc::new(extraction::gemini::GeminiExtractor::new(
+                config.extraction.gemini_api_key,
+                config.extraction.gemini_model,
+                prompt,
+            ))
+        }
+        _ => {
+            if config.extraction.api_key.expose_secret().is_empty() {
+                warn!("ANTHROPIC_API_KEY is not set — AI extraction will not be available.");
+            }
+            info!(model = %config.extraction.model, "using Anthropic extraction provider");
+            Arc::new(extraction::anthropic::AnthropicExtractor::new(
+                config.extraction.api_key,
+                config.extraction.model,
+                prompt,
+            ))
+        }
+    };
 
-    // 6. Construct extraction provider
-    let extractor = extraction::anthropic::AnthropicExtractor::new(
-        config.extraction.api_key,
-        config.extraction.model,
-        prompt,
-    );
-
-    // 7. Assemble app state
+    // 6. Assemble app state
     let state = AppState {
-        extractor: Arc::new(extractor),
-        accounting: Arc::new(merit_client),
-        tax_cache: Arc::new(tax_cache),
+        extractor,
+        accounting: merit_client.clone(),
+        tax_cache: tax_cache.clone(),
     };
 
     // 8. Build router
@@ -147,7 +145,9 @@ async fn main() {
         .fallback_service(ServeDir::new(&config.server.frontend_dir))
         .layer(cors);
 
-    // 9. Start server
+    // 9. Start server — bind BEFORE talking to Merit so localhost:PORT is
+    //    always reachable and errors surface in the UI instead of a browser
+    //    "site can't be reached" screen.
     let addr = format!("{}:{}", config.server.host, config.server.port);
     info!(address = %addr, "server starting");
 
@@ -159,6 +159,40 @@ async fn main() {
         });
 
     info!(address = %addr, "server listening");
+
+    // 10. Fetch Merit tax cache in the background. Server is already serving.
+    {
+        let merit = merit_client.clone();
+        let cache = tax_cache.clone();
+        tokio::spawn(async move {
+            info!("fetching tax rates from Merit...");
+            match merit.get_taxes().await {
+                Ok(taxes) if !taxes.is_empty() => {
+                    info!(count = taxes.len(), "tax rates loaded from Merit");
+                    for tax in &taxes {
+                        info!(
+                            id = %tax.id,
+                            code = %tax.code,
+                            name = %tax.name,
+                            pct = %tax.tax_pct,
+                            "  tax rate"
+                        );
+                    }
+                    *cache.write().await = TaxCacheStatus::Loaded(taxes);
+                }
+                Ok(_) => {
+                    let msg = "Merit returned zero tax rates".to_string();
+                    error!("{msg}");
+                    *cache.write().await = TaxCacheStatus::Failed(msg);
+                }
+                Err(e) => {
+                    let msg = format!("{e}");
+                    error!(error = %msg, "failed to fetch tax rates from Merit");
+                    *cache.write().await = TaxCacheStatus::Failed(msg);
+                }
+            }
+        });
+    }
 
     axum::serve(listener, app)
         .await

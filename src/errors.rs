@@ -11,6 +11,7 @@ pub enum AppError {
     Merit(MeritError),
     Mapping(MappingError),
     InvalidInput(String),
+    ServiceUnavailable(String),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -58,23 +59,33 @@ impl From<MappingError> for AppError {
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, envelope) = match self {
-            AppError::Extraction(e) => (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                ErrorEnvelope {
-                    code: "extraction_failed",
-                    message: e.to_string(),
-                    fields: None,
-                },
-            ),
-            AppError::Merit(e) => {
-                let status = match &e {
+            AppError::Extraction(ref e) => {
+                let status = match e {
+                    ExtractionError::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
+                    ExtractionError::AuthError(_) => StatusCode::UNAUTHORIZED,
+                    ExtractionError::Timeout => StatusCode::GATEWAY_TIMEOUT,
+                    _ => StatusCode::UNPROCESSABLE_ENTITY,
+                };
+                (
+                    status,
+                    ErrorEnvelope {
+                        code: e.code(),
+                        message: e.to_string(),
+                        fields: None,
+                    },
+                )
+            }
+            AppError::Merit(ref e) => {
+                let status = match e {
                     MeritError::RateLimited => StatusCode::TOO_MANY_REQUESTS,
+                    MeritError::AuthFailed => StatusCode::UNAUTHORIZED,
+                    MeritError::Timeout => StatusCode::GATEWAY_TIMEOUT,
                     _ => StatusCode::BAD_GATEWAY,
                 };
                 (
                     status,
                     ErrorEnvelope {
-                        code: "merit_rejected",
+                        code: e.code(),
                         message: e.to_string(),
                         fields: None,
                     },
@@ -92,6 +103,14 @@ impl IntoResponse for AppError {
                 StatusCode::BAD_REQUEST,
                 ErrorEnvelope {
                     code: "validation_error",
+                    message: msg,
+                    fields: None,
+                },
+            ),
+            AppError::ServiceUnavailable(msg) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorEnvelope {
+                    code: "service_unavailable",
                     message: msg,
                     fields: None,
                 },

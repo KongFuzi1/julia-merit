@@ -4,11 +4,21 @@ use super::types::TaxEntry;
 
 /// Resolve a VAT percentage to a Merit TaxId GUID.
 /// Returns None if no matching rate is found.
-/// If multiple rates share the same percentage, returns the first match.
+/// Prefers standard rates (simple percentage codes like "20%", "22%")
+/// over special scheme rates (erikord, auto, PV KM, etc.).
 pub fn resolve_tax_id(cache: &[TaxEntry], percentage: Decimal) -> Option<String> {
-    cache
-        .iter()
-        .find(|entry| entry.tax_pct == percentage)
+    let matches: Vec<_> = cache.iter().filter(|e| e.tax_pct == percentage).collect();
+    // Prefer standard rates: code is just "XX%" without parentheses or special prefixes
+    let standard = matches.iter().find(|e| {
+        !e.code.contains("erikord")
+            && !e.code.contains("auto")
+            && !e.code.starts_with("PV")
+            && !e.code.starts_with('(')
+            && !e.name.starts_with('x')
+            && !e.code.contains("Proportsionaalne")
+    });
+    standard
+        .or(matches.first())
         .map(|entry| entry.id.clone())
 }
 

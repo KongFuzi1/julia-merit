@@ -8,8 +8,45 @@
 </head>
 <body class="bg-gray-50 min-h-screen font-sans text-gray-900">
 
+<!-- ========== INIT STATE (connecting to Merit) ========== -->
+<section id="state-init" class="flex items-center justify-center min-h-screen p-6">
+  <div class="text-center">
+    <div class="inline-block h-10 w-10 animate-spin rounded-full border-4 border-gray-300 border-t-blue-600 mb-4" role="status" aria-busy="true"></div>
+    <p class="text-base font-medium text-gray-700">Connecting to Merit Aktiva...</p>
+    <p class="text-xs text-gray-400 mt-1">Loading tax rates</p>
+  </div>
+</section>
+
+<!-- ========== INIT-FAILED STATE (Merit unreachable at startup) ========== -->
+<section id="state-init-failed" class="hidden flex items-center justify-center min-h-screen p-6">
+  <div class="w-full max-w-lg text-center">
+    <svg class="mx-auto h-12 w-12 text-red-500 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+    </svg>
+    <p class="text-lg font-semibold text-gray-900 mb-2">Cannot connect to Merit Aktiva</p>
+    <p id="init-error-message" class="text-sm text-red-600 mb-4 break-words"></p>
+    <div class="text-left text-xs text-gray-600 bg-gray-100 rounded-lg p-4 mb-4">
+      <p class="font-medium text-gray-800 mb-2">What to check:</p>
+      <ul class="list-disc pl-5 space-y-1">
+        <li>Merit API ID and API Key are correct</li>
+        <li>Your internet connection is working</li>
+        <li>Merit Aktiva service is reachable</li>
+      </ul>
+      <p class="mt-3 text-gray-500">
+        To fix credentials: quit this app, delete the file
+        <code class="bg-white px-1 rounded">.env</code> inside the app bundle
+        (right-click the app → Show Package Contents → Contents/Resources),
+        then reopen the app to enter them again.
+      </p>
+    </div>
+    <button id="init-error-retry" class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700">
+      Retry
+    </button>
+  </div>
+</section>
+
 <!-- ========== UPLOAD STATE ========== -->
-<section id="state-upload" class="flex items-center justify-center min-h-screen p-6">
+<section id="state-upload" class="hidden flex items-center justify-center min-h-screen p-6">
   <div id="drop-zone"
        class="w-full max-w-xl border-2 border-dashed border-gray-300 rounded-lg p-16 text-center cursor-pointer hover:border-blue-400 hover:bg-blue-50 transition-colors"
        tabindex="0" role="button" aria-label="Upload invoice PDF">
@@ -17,9 +54,9 @@
       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
             d="M12 16V4m0 0l-4 4m4-4l4 4M4 20h16"/>
     </svg>
-    <p class="text-base font-medium text-gray-700">Drop invoice PDF here</p>
-    <p class="text-xs text-gray-500 mt-1">or click to browse (max 10 MB)</p>
-    <input id="file-input" type="file" accept=".pdf,application/pdf" class="hidden">
+    <p class="text-base font-medium text-gray-700">Drop invoice PDFs here</p>
+    <p class="text-xs text-gray-500 mt-1">or click to browse (up to 10 files, max 10 MB each)</p>
+    <input id="file-input" type="file" accept=".pdf,application/pdf" multiple class="hidden">
   </div>
   <div id="upload-error" class="hidden mt-4 text-sm text-red-600 text-center" role="alert"></div>
 </section>
@@ -29,18 +66,57 @@
   <div class="text-center">
     <div class="inline-block h-10 w-10 animate-spin rounded-full border-4 border-gray-300 border-t-blue-600 mb-4" role="status" aria-busy="true"></div>
     <p class="text-base font-medium text-gray-700">Extracting invoice data...</p>
+    <p class="text-xs text-gray-400 mt-1">Sending PDF to AI provider</p>
+    <p id="extracting-progress" class="hidden text-xs text-gray-500 mt-2"></p>
+  </div>
+</section>
+
+<!-- ========== EXTRACTION ERROR STATE ========== -->
+<section id="state-extract-error" class="hidden flex items-center justify-center min-h-screen p-6">
+  <div class="w-full max-w-md text-center">
+    <svg class="mx-auto h-10 w-10 text-red-500 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+    </svg>
+    <p class="text-base font-semibold text-gray-900 mb-1">Extraction Failed</p>
+    <p id="extract-error-message" class="text-sm text-red-600 mb-4"></p>
+    <p id="extract-error-hint" class="text-xs text-gray-500 mb-6"></p>
+    <div class="flex gap-3 justify-center">
+      <button id="extract-error-retry" class="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700">
+        Retry Extraction
+      </button>
+      <button id="extract-error-manual" class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200">
+        Fill Manually
+      </button>
+      <button id="extract-error-skip" class="hidden px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200">
+        Skip to Next Document
+      </button>
+      <button id="extract-error-back" class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200">
+        Upload Different File
+      </button>
+    </div>
   </div>
 </section>
 
 <!-- ========== REVIEW STATE (split-screen) ========== -->
 <section id="state-review" class="hidden min-h-screen">
-  <!-- Info banner (extraction failed — manual mode) -->
+  <!-- Queue progress banner -->
+  <div id="banner-queue" class="hidden bg-indigo-50 border-b border-indigo-200 px-6 py-2 text-sm text-indigo-800 flex items-center justify-between" role="status">
+    <span id="queue-progress-text"></span>
+    <span id="queue-filename" class="text-xs text-indigo-600 truncate max-w-xs"></span>
+  </div>
+  <!-- Info banner (manual mode) -->
   <div id="banner-info" class="hidden bg-blue-50 border-b border-blue-200 px-6 py-3 text-sm text-blue-800" role="alert">
-    Could not extract invoice data. Please fill the form manually.
+    Manual entry mode. Fill in the invoice details below.
   </div>
   <!-- Error banner (Merit rejection) -->
   <div id="banner-error" class="hidden bg-red-50 border-b border-red-200 px-6 py-3 text-sm text-red-800" role="alert">
     <span id="banner-error-text"></span>
+  </div>
+  <!-- Usage info bar -->
+  <div id="banner-usage" class="hidden bg-gray-50 border-b border-gray-200 px-6 py-2 text-xs text-gray-500 flex items-center gap-4" role="status">
+    <span id="usage-model"></span>
+    <span id="usage-tokens"></span>
+    <span id="usage-time"></span>
   </div>
 
   <div class="flex h-screen">
@@ -156,15 +232,23 @@
 
         <!-- Totals -->
         <div class="border-t border-gray-200 pt-4 space-y-1 text-sm">
-          <div class="flex justify-between">
+          <div class="flex justify-between items-center">
             <span class="text-gray-500">Subtotal (excl. VAT)</span>
-            <span id="total-excl" class="font-medium">0.00</span>
+            <input id="total-excl" type="text" value="0.00"
+                   class="w-28 text-right font-medium border border-gray-200 rounded px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
           </div>
           <div id="vat-breakdown"></div>
-          <div class="flex justify-between border-t border-gray-200 pt-2 mt-2">
+          <div class="flex justify-between items-center border-t border-gray-200 pt-2 mt-2">
             <span class="text-gray-700 font-medium">Total (incl. VAT)</span>
-            <span id="total-incl" class="font-semibold">0.00</span>
+            <input id="total-incl" type="text" value="0.00"
+                   class="w-28 text-right font-semibold border border-gray-200 rounded px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
           </div>
+        </div>
+
+        <!-- Submit error (inline, always visible near button) -->
+        <div id="submit-error" class="hidden rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-800" role="alert">
+          <p id="submit-error-text" class="font-medium"></p>
+          <button type="button" id="submit-error-skip" class="hidden mt-2 text-xs underline text-red-700 hover:text-red-900">Skip to next document</button>
         </div>
 
         <!-- Submit -->
@@ -194,13 +278,18 @@
 // ============================================================
 // State machine
 // ============================================================
-const STATES = ['upload', 'extracting', 'review', 'success'];
-let currentState = 'upload';
+const STATES = ['init', 'init-failed', 'upload', 'extracting', 'extract-error', 'review', 'success'];
+let currentState = 'init';
 let currentFile = null; // File object for PDF blob
 let pdfBlobUrl = null;
 let taxRates = [];       // from GET /api/taxes
 let invoiceType = 'sales';
 let isManualMode = false;
+let lastUsage = null;    // UsageMetadata from last extraction
+
+// Multi-document queue
+let fileQueue = [];        // Array of File objects
+let currentQueueIndex = 0; // Index into fileQueue
 
 function setState(next) {
   STATES.forEach(s => {
@@ -210,29 +299,65 @@ function setState(next) {
 }
 
 // ============================================================
-// Init: fetch tax rates, wire events
+// Init: wait for backend readiness, then fetch tax rates, wire events
 // ============================================================
-document.addEventListener('DOMContentLoaded', async () => {
+
+async function waitForReady() {
+  // Poll /api/ready until it reports "ready" or "failed".
+  // "loading" → keep polling. Network errors → keep polling (server still starting).
+  while (true) {
+    try {
+      const res = await fetch('/api/ready');
+      if (res.ok) {
+        const data = await res.json();
+        if (data.status === 'ready') return { ok: true };
+        if (data.status === 'failed') return { ok: false, error: data.error || 'Unknown error' };
+      }
+    } catch (_) {
+      // fetch failed (server still booting) — fall through to retry
+    }
+    await new Promise(r => setTimeout(r, 500));
+  }
+}
+
+async function initApp() {
+  setState('init');
+
+  const ready = await waitForReady();
+  if (!ready.ok) {
+    document.getElementById('init-error-message').textContent = ready.error;
+    setState('init-failed');
+    return;
+  }
+
   try {
     taxRates = await fetchTaxRates();
-    // Deduplicate by percentage, keep first entry per pct
-    const seen = new Set();
-    taxRates = taxRates.filter(r => {
-      const key = r.percentage;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
+    const isStandard = (r) => !r.code.includes('erikord') && !r.code.includes('auto') && !r.code.includes('PV KM') && !r.name.startsWith('x') && !r.code.startsWith('(');
+    taxRates.sort((a, b) => {
+      const aStd = isStandard(a) ? 0 : 1;
+      const bStd = isStandard(b) ? 0 : 1;
+      if (aStd !== bStd) return aStd - bStd;
+      return parseFloat(b.percentage) - parseFloat(a.percentage);
     });
-    // Sort descending by percentage
-    taxRates.sort((a, b) => parseFloat(b.percentage) - parseFloat(a.percentage));
   } catch (e) {
     console.error('Failed to load tax rates:', e);
+    document.getElementById('init-error-message').textContent = 'Failed to load tax rates: ' + (e && e.message ? e.message : e);
+    setState('init-failed');
+    return;
   }
 
   wireDropZone();
   wireForm();
-  addLineItemRow(); // start with one empty row
+  wireExtractionErrorButtons();
+  addLineItemRow();
   setState('upload');
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('init-error-retry').addEventListener('click', () => {
+    location.reload();
+  });
+  initApp();
 });
 
 // ============================================================
@@ -256,29 +381,40 @@ function wireDropZone() {
   zone.addEventListener('drop', (e) => {
     e.preventDefault();
     zone.classList.remove('border-blue-400', 'bg-blue-50');
-    const file = e.dataTransfer.files[0];
-    if (file) handleFile(file);
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length > 0) handleFiles(files);
   });
 
   input.addEventListener('change', () => {
-    if (input.files[0]) handleFile(input.files[0]);
+    const files = Array.from(input.files);
+    if (files.length > 0) handleFiles(files);
     input.value = '';
   });
 
-  function handleFile(file) {
+  function handleFiles(files) {
     errEl.classList.add('hidden');
 
-    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
-      showUploadError('Only PDF files are accepted.');
-      return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      showUploadError('File too large. Maximum 10 MB.');
+    if (files.length > 10) {
+      showUploadError('Maximum 10 files at a time.');
       return;
     }
 
-    currentFile = file;
-    startExtraction(file);
+    // Validate all files first
+    for (const file of files) {
+      if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+        showUploadError(`"${file.name}" is not a PDF. Only PDF files are accepted.`);
+        return;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        showUploadError(`"${file.name}" is too large. Maximum 10 MB per file.`);
+        return;
+      }
+    }
+
+    fileQueue = files;
+    currentQueueIndex = 0;
+    currentFile = fileQueue[0];
+    startExtraction(currentFile);
   }
 
   function showUploadError(msg) {
@@ -294,19 +430,93 @@ function wireDropZone() {
 async function startExtraction(file) {
   setState('extracting');
   isManualMode = false;
+  lastUsage = null;
+
+  // Show queue progress on extracting screen
+  const progEl = document.getElementById('extracting-progress');
+  if (fileQueue.length > 1) {
+    progEl.textContent = `Document ${currentQueueIndex + 1} of ${fileQueue.length}: ${file.name}`;
+    progEl.classList.remove('hidden');
+  } else {
+    progEl.classList.add('hidden');
+  }
 
   try {
     const result = await parseInvoice(file);
     invoiceType = result.invoice_type || 'sales';
+    lastUsage = result.usage || null;
     populateForm(result.data);
     showReview(false);
   } catch (err) {
-    // Extraction failed — manual mode
     console.warn('Extraction failed:', err);
+    showExtractionError(err);
+  }
+}
+
+function showExtractionError(err) {
+  const msgEl = document.getElementById('extract-error-message');
+  const hintEl = document.getElementById('extract-error-hint');
+  const retryBtn = document.getElementById('extract-error-retry');
+
+  const message = err.message || 'Unknown error occurred.';
+  const code = err.code || 'unknown';
+
+  msgEl.textContent = 'AI: ' + message;
+
+  // Contextual hints based on error type
+  const hints = {
+    rate_limited: 'The AI provider is throttling requests. Wait a minute before retrying.',
+    auth_error: 'Check your API key configuration in .env.',
+    timeout: 'The PDF might be too large or the AI service is slow. Try again or use a smaller file.',
+    no_api_key: 'No API key is configured. Contact your administrator.',
+    empty_result: 'The AI could not find invoice data in this PDF. Try filling the form manually.',
+    parse_error: 'The AI returned data in an unexpected format. Try again or fill manually.',
+    request_failed: 'The AI service returned an error. Try again in a moment.',
+  };
+  hintEl.textContent = hints[code] || '';
+
+  // Disable retry for errors where retrying won't help
+  const noRetry = ['auth_error', 'no_api_key'];
+  retryBtn.disabled = noRetry.includes(code);
+  retryBtn.classList.toggle('opacity-50', noRetry.includes(code));
+  retryBtn.classList.toggle('cursor-not-allowed', noRetry.includes(code));
+
+  // Show skip button if there are more documents in queue
+  const skipBtn = document.getElementById('extract-error-skip');
+  const hasNext = currentQueueIndex + 1 < fileQueue.length;
+  skipBtn.classList.toggle('hidden', !hasNext);
+
+  // Show which document failed if in queue
+  if (fileQueue.length > 1) {
+    msgEl.textContent = `(${currentQueueIndex + 1}/${fileQueue.length}) AI: ${message}`;
+  }
+
+  setState('extract-error');
+}
+
+function wireExtractionErrorButtons() {
+  document.getElementById('extract-error-retry').addEventListener('click', () => {
+    if (currentFile) startExtraction(currentFile);
+  });
+  document.getElementById('extract-error-manual').addEventListener('click', () => {
     invoiceType = 'sales';
     resetForm();
     showReview(true);
-  }
+  });
+  document.getElementById('extract-error-skip').addEventListener('click', () => {
+    if (currentQueueIndex + 1 < fileQueue.length) {
+      currentQueueIndex++;
+      currentFile = fileQueue[currentQueueIndex];
+      startExtraction(currentFile);
+    }
+  });
+  document.getElementById('extract-error-back').addEventListener('click', () => {
+    currentFile = null;
+    fileQueue = [];
+    currentQueueIndex = 0;
+    if (pdfBlobUrl) { URL.revokeObjectURL(pdfBlobUrl); pdfBlobUrl = null; }
+    setState('upload');
+  });
 }
 
 function showReview(manual) {
@@ -315,18 +525,46 @@ function showReview(manual) {
 
   document.getElementById('banner-info').classList.toggle('hidden', !manual);
   document.getElementById('banner-error').classList.add('hidden');
+  document.getElementById('submit-error').classList.add('hidden');
+
+  // Queue progress banner
+  const queueBanner = document.getElementById('banner-queue');
+  if (fileQueue.length > 1) {
+    document.getElementById('queue-progress-text').textContent = `Document ${currentQueueIndex + 1} of ${fileQueue.length}`;
+    document.getElementById('queue-filename').textContent = currentFile ? currentFile.name : '';
+    queueBanner.classList.remove('hidden');
+  } else {
+    queueBanner.classList.add('hidden');
+  }
+
+  // Show usage info if available
+  const usageBanner = document.getElementById('banner-usage');
+  if (lastUsage) {
+    document.getElementById('usage-model').textContent = 'Model: ' + lastUsage.model;
+    document.getElementById('usage-tokens').textContent =
+      'Tokens: ' + lastUsage.input_tokens.toLocaleString() + ' in / ' + lastUsage.output_tokens.toLocaleString() + ' out';
+    document.getElementById('usage-time').textContent =
+      'Time: ' + (lastUsage.duration_ms / 1000).toFixed(1) + 's';
+    usageBanner.classList.remove('hidden');
+  } else {
+    usageBanner.classList.add('hidden');
+  }
 
   // PDF viewer
   if (currentFile) {
     if (pdfBlobUrl) URL.revokeObjectURL(pdfBlobUrl);
     pdfBlobUrl = URL.createObjectURL(currentFile);
-    document.getElementById('pdf-viewer').src = pdfBlobUrl;
+    document.getElementById('pdf-viewer').src = pdfBlobUrl + '#toolbar=0&navpanes=0&scrollbar=1&view=FitH';
     document.getElementById('pdf-viewer').classList.remove('hidden');
     document.getElementById('pdf-placeholder').classList.add('hidden');
   } else {
     document.getElementById('pdf-viewer').classList.add('hidden');
     document.getElementById('pdf-placeholder').classList.remove('hidden');
   }
+
+  // Reset submit button text (may be stuck on "Submitting..." from previous round)
+  const submitBtn = document.getElementById('submit-btn');
+  submitBtn.textContent = 'Submit to Merit Aktiva';
 
   updateInvoiceTypeUI();
   recalcTotals();
@@ -413,17 +651,39 @@ function addLineItemRow(data) {
   const tr = document.createElement('tr');
   tr.className = 'line-row';
 
-  const vatOptions = taxRates.map(r =>
-    `<option value="${r.percentage}" ${data && String(data.vat_percentage) === String(r.percentage) ? 'selected' : ''}>${r.percentage}% - ${r.code}</option>`
-  ).join('');
+  // Normalize VAT percentage for comparison: "20.00" and "20" both become 20
+  const normalizeVat = (v) => v == null ? NaN : parseFloat(String(v));
+  const dataVatNum = data ? normalizeVat(data.vat_percentage) : NaN;
 
-  // Default VAT: if we have tax rates, pick one that looks like the standard rate
+  // Find the best matching tax rate for a given percentage — prefer standard rates
+  const findBestRate = (pct) => {
+    const pctNum = parseFloat(pct);
+    if (isNaN(pctNum)) return null;
+    const isStd = (r) => !r.code.includes('erikord') && !r.code.includes('auto') && !r.code.includes('PV KM') && !r.name.startsWith('x') && !r.code.startsWith('(');
+    const matches = taxRates.filter(r => parseFloat(r.percentage) === pctNum);
+    return matches.find(isStd) || matches[0] || null;
+  };
+
+  // Default VAT: pick the standard rate for 22% (or 20%, or first available)
   let defaultVat = '';
   if (!data && taxRates.length > 0) {
-    const standard = taxRates.find(r => r.percentage === '22') || taxRates.find(r => r.percentage === '20') || taxRates[0];
-    if (standard) defaultVat = standard.percentage;
+    const standard = findBestRate('22') || findBestRate('20') || taxRates[0];
+    if (standard) defaultVat = standard.id;
   }
-  const selectedVat = data ? (data.vat_percentage || '') : defaultVat;
+
+  // For extraction data, find the best matching rate by percentage
+  let selectedVatId = '';
+  if (data && data.vat_percentage) {
+    const match = findBestRate(data.vat_percentage);
+    if (match) selectedVatId = match.id;
+  } else if (!data) {
+    selectedVatId = defaultVat;
+  }
+
+  const vatOptions = taxRates.map(r => {
+    const selected = r.id === selectedVatId ? 'selected' : '';
+    return `<option value="${r.id}" data-pct="${r.percentage}" ${selected}>${r.percentage}% - ${r.code}</option>`;
+  }).join('');
 
   tr.innerHTML = `
     <td class="pr-2 pb-2">
@@ -452,7 +712,7 @@ function addLineItemRow(data) {
   // Set VAT select value after inserting into DOM
   tbody.appendChild(tr);
   const vatSelect = tr.querySelector('.li-vat');
-  if (selectedVat !== '') vatSelect.value = String(selectedVat);
+  if (selectedVatId) vatSelect.value = selectedVatId;
 
   // Wire events
   tr.querySelector('.li-qty').addEventListener('input', () => { recalcRow(tr); recalcTotals(); });
@@ -477,6 +737,20 @@ function esc(val, fallback) {
   return String(val).replace(/"/g, '&quot;');
 }
 
+function isValidViitenumber(val) {
+  // Must be digits only
+  if (!/^\d{2,20}$/.test(val)) return false;
+  // 7-3-1 checksum method
+  const digits = val.split('').map(Number);
+  const check = digits.pop();
+  const weights = [7, 3, 1];
+  let sum = 0;
+  for (let i = digits.length - 1, w = 0; i >= 0; i--, w++) {
+    sum += digits[i] * weights[w % 3];
+  }
+  return check === (10 - (sum % 10)) % 10;
+}
+
 function recalcRow(tr) {
   const qty = parseFloat(tr.querySelector('.li-qty').value) || 0;
   const price = parseFloat(tr.querySelector('.li-price').value) || 0;
@@ -485,36 +759,43 @@ function recalcRow(tr) {
 }
 
 function recalcTotals() {
-  let totalExcl = 0;
-  const vatSums = {}; // pct -> vat amount
+  // Group row subtotals by VAT percentage, then compute VAT on the group subtotal
+  // This matches how Estonian invoices calculate: VAT = round(groupSubtotal * pct / 100)
+  const vatGroups = {}; // pct -> subtotal for that group
 
   document.querySelectorAll('.line-row').forEach(tr => {
     const qty = parseFloat(tr.querySelector('.li-qty').value) || 0;
     const price = parseFloat(tr.querySelector('.li-price').value) || 0;
-    const vatPct = parseFloat(tr.querySelector('.li-vat').value) || 0;
-    const rowTotal = qty * price;
-    totalExcl += rowTotal;
-    const vatAmt = rowTotal * vatPct / 100;
-    if (vatPct > 0) {
-      vatSums[vatPct] = (vatSums[vatPct] || 0) + vatAmt;
-    }
+    const vatSel = tr.querySelector('.li-vat');
+    const vatPct = parseFloat(vatSel.selectedOptions[0]?.dataset.pct || '0');
+    const rowTotal = Math.round(qty * price * 100) / 100;
+    vatGroups[vatPct] = (vatGroups[vatPct] || 0) + rowTotal;
   });
 
-  document.getElementById('total-excl').textContent = totalExcl.toFixed(2);
+  let totalExcl = 0;
+  let totalVat = 0;
+  Object.values(vatGroups).forEach(sub => { totalExcl += sub; });
+  totalExcl = Math.round(totalExcl * 100) / 100;
 
-  // VAT breakdown
+  document.getElementById('total-excl').value = totalExcl.toFixed(2);
+
+  // VAT breakdown — compute VAT on each group's subtotal, not per row
   const breakdownEl = document.getElementById('vat-breakdown');
   breakdownEl.innerHTML = '';
-  let totalVat = 0;
-  Object.entries(vatSums).sort((a, b) => b[0] - a[0]).forEach(([pct, amt]) => {
-    totalVat += amt;
-    const row = document.createElement('div');
-    row.className = 'flex justify-between text-gray-500';
-    row.innerHTML = `<span>VAT ${pct}%</span><span>${amt.toFixed(2)}</span>`;
-    breakdownEl.appendChild(row);
+  Object.entries(vatGroups).sort((a, b) => b[0] - a[0]).forEach(([pct, subtotal]) => {
+    const pctNum = parseFloat(pct);
+    if (pctNum > 0) {
+      const vatAmt = Math.floor(subtotal * pctNum) / 100;
+      totalVat += vatAmt;
+      const row = document.createElement('div');
+      row.className = 'flex justify-between items-center text-gray-500';
+      row.innerHTML = `<span>VAT ${pct}%</span><input type="text" value="${vatAmt.toFixed(2)}" class="vat-amt-input w-28 text-right border border-gray-200 rounded px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">`;
+      breakdownEl.appendChild(row);
+    }
   });
+  totalVat = Math.round(totalVat * 100) / 100;
 
-  document.getElementById('total-incl').textContent = (totalExcl + totalVat).toFixed(2);
+  document.getElementById('total-incl').value = (totalExcl + totalVat).toFixed(2);
 }
 
 // ============================================================
@@ -542,7 +823,19 @@ function validateForm() {
     if (desc && !vat) valid = false;
   });
 
+  // Validate reference number (Estonian 7-3-1 checksum)
+  const refNo = document.getElementById('ref-no');
+  const refVal = refNo.value.trim();
+  if (refVal) {
+    const refValid = isValidViitenumber(refVal);
+    refNo.classList.toggle('border-red-400', !refValid);
+    if (!refValid) valid = false;
+  } else {
+    refNo.classList.remove('border-red-400');
+  }
+
   const btn = document.getElementById('submit-btn');
+  btn.textContent = 'Submit to Merit Aktiva';
   if (valid) {
     btn.disabled = false;
     btn.className = 'w-full py-3 rounded-lg text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 cursor-pointer transition-colors';
@@ -572,7 +865,7 @@ function wireForm() {
   });
 
   // Re-validate on input
-  ['party-name', 'party-country', 'invoice-no', 'doc-date'].forEach(id => {
+  ['party-name', 'party-country', 'invoice-no', 'doc-date', 'ref-no'].forEach(id => {
     document.getElementById(id).addEventListener('input', () => validateForm());
   });
 
@@ -598,6 +891,7 @@ async function submitToMerit() {
   btn.className = 'w-full py-3 rounded-lg text-sm font-medium text-white bg-blue-600 cursor-not-allowed transition-colors';
 
   document.getElementById('banner-error').classList.add('hidden');
+  document.getElementById('submit-error').classList.add('hidden');
 
   // Build payload matching ExtractedInvoice shape
   const lineItems = [];
@@ -608,18 +902,20 @@ async function submitToMerit() {
       description: desc,
       quantity: tr.querySelector('.li-qty').value || '1',
       price: tr.querySelector('.li-price').value || '0',
-      vat_percentage: tr.querySelector('.li-vat').value || '0',
+      tax_id: tr.querySelector('.li-vat').value || null,
+      vat_percentage: tr.querySelector('.li-vat').selectedOptions[0]?.dataset.pct || '0',
     });
   });
 
-  // Calculate totals
-  let totalExcl = 0;
+  // Read totals from the editable inputs (user may have overridden them)
+  const totalExcl = parseFloat(document.getElementById('total-excl').value) || 0;
+  const totalIncl = parseFloat(document.getElementById('total-incl').value) || 0;
+  // Sum VAT from the editable VAT breakdown inputs
   let totalVat = 0;
-  lineItems.forEach(item => {
-    const rowTotal = (parseFloat(item.quantity) || 0) * (parseFloat(item.price) || 0);
-    totalExcl += rowTotal;
-    totalVat += rowTotal * (parseFloat(item.vat_percentage) || 0) / 100;
+  document.querySelectorAll('.vat-amt-input').forEach(inp => {
+    totalVat += parseFloat(inp.value) || 0;
   });
+  totalVat = Math.round(totalVat * 100) / 100;
 
   const payload = {
     invoice_type: invoiceType,
@@ -639,7 +935,7 @@ async function submitToMerit() {
     line_items: lineItems,
     total_amount: totalExcl.toFixed(2),
     vat_amount: totalVat.toFixed(2),
-    total_with_vat: (totalExcl + totalVat).toFixed(2),
+    total_with_vat: totalIncl.toFixed(2),
   };
 
   try {
@@ -651,25 +947,80 @@ async function submitToMerit() {
     document.getElementById('success-message').textContent = `${label} saved to Merit Aktiva`;
     document.getElementById('success-id').textContent = `${label} ID: ${id}${num ? ' (' + num + ')' : ''}`;
 
-    // Clean up
+    // Clean up current PDF
     if (pdfBlobUrl) { URL.revokeObjectURL(pdfBlobUrl); pdfBlobUrl = null; }
     currentFile = null;
 
     setState('success');
+
+    const hasNext = currentQueueIndex + 1 < fileQueue.length;
+    if (hasNext) {
+      document.querySelector('#state-success .text-xs.text-gray-500').textContent =
+        `Loading next document (${currentQueueIndex + 2} of ${fileQueue.length})...`;
+    } else {
+      document.querySelector('#state-success .text-xs.text-gray-500').textContent =
+        fileQueue.length > 1 ? 'All documents processed! Returning to upload...' : 'Returning to upload...';
+    }
+
     setTimeout(() => {
       resetForm();
       invoiceType = 'sales';
       updateInvoiceTypeUI();
-      setState('upload');
-    }, 3000);
+      if (hasNext) {
+        currentQueueIndex++;
+        currentFile = fileQueue[currentQueueIndex];
+        startExtraction(currentFile);
+      } else {
+        fileQueue = [];
+        currentQueueIndex = 0;
+        setState('upload');
+      }
+    }, 2000);
   } catch (err) {
-    const msg = err.message || 'Submission failed. Please check the form and try again.';
+    const code = err.code || 'unknown';
+    let msg = err.message || 'Submission failed. Please check the form and try again.';
+
+    // Add source-specific prefix
+    if (code.startsWith('merit_')) {
+      msg = 'Merit: ' + msg;
+    } else if (code === 'validation_error') {
+      msg = 'Form: ' + msg;
+    }
+
+    // Show error inline near the submit button (always visible)
+    const submitErr = document.getElementById('submit-error');
+    document.getElementById('submit-error-text').textContent = msg;
+    submitErr.classList.remove('hidden');
+
+    const skipBtn = document.getElementById('submit-error-skip');
+    const hasNext = currentQueueIndex + 1 < fileQueue.length;
+    if (hasNext) {
+      skipBtn.classList.remove('hidden');
+      skipBtn.onclick = () => skipToNextDocument();
+    } else {
+      skipBtn.classList.add('hidden');
+    }
+
+    // Also show in top banner for completeness
     document.getElementById('banner-error-text').textContent = msg;
     document.getElementById('banner-error').classList.remove('hidden');
 
     // Re-enable button
     btn.textContent = 'Submit to Merit Aktiva';
     validateForm();
+  }
+}
+
+function skipToNextDocument() {
+  if (currentQueueIndex + 1 < fileQueue.length) {
+    if (pdfBlobUrl) { URL.revokeObjectURL(pdfBlobUrl); pdfBlobUrl = null; }
+    currentFile = null;
+    resetForm();
+    invoiceType = 'sales';
+    updateInvoiceTypeUI();
+    currentQueueIndex++;
+    currentFile = fileQueue[currentQueueIndex];
+    startExtraction(currentFile);
   }
 }
 </script>

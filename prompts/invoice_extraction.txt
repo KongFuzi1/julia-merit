@@ -11,6 +11,7 @@ Return this exact JSON structure:
   "invoice_number": "string or null",
   "doc_date": "YYYY-MM-DD or null",
   "due_date": "YYYY-MM-DD or null",
+  "payment_terms_days": integer or null,
   "currency": "EUR or other ISO 4217 code, or null",
   "vendor_or_customer": {
     "name": "string or null",
@@ -24,7 +25,7 @@ Return this exact JSON structure:
       "description": "string",
       "quantity": "decimal string or null",
       "price": "decimal string or null (unit price excl. VAT)",
-      "vat_percentage": "decimal string or null (e.g. '20.00')"
+      "vat_percentage": "decimal string or null (e.g. '24.00')"
     }
   ],
   "total_amount": "decimal string or null (total excl. VAT)",
@@ -34,12 +35,142 @@ Return this exact JSON structure:
   "reference_number": "string or null"
 }
 
+MOST IMPORTANT RULE — TOTALS MUST MATCH:
+Before returning your answer, verify that SUM(quantity × price) for all line items equals total_amount.
+If it does not match, you have extracted the wrong line items. Fix them before responding.
+The invoice always shows a final total — that is the source of truth. Work BACKWARDS from it:
+1. First, find total_amount (excl. VAT), vat_amount, and total_with_vat from the invoice summary
+2. Then extract line items whose (qty × price) sums to total_amount EXACTLY
+3. NEVER include discounts as negative line items — apply discounts to the prices instead
+4. NEVER include sub-items that are already included in a parent total (marked with "s.h.", "sealhulgas", "including", "incl.", "davon", "thereof")
+5. If the invoice has a discount, the line item prices should reflect the FINAL price after discount
+
+CRITICAL — reference_number rules:
+- reference_number is ONLY for bank payment reference numbers (Estonian "Viitenumber")
+- A valid reference number is a NUMERIC-ONLY string (digits only, no letters, no dashes)
+- Order numbers, PO numbers, customer numbers, delivery note numbers, invoice numbers, tracking numbers, and any alphanumeric codes are NOT reference numbers
+- If the invoice does not have a clearly labeled "Viitenumber" or "Reference number" field with a numeric-only value, set reference_number to null
+- "KLIENDI NR", "Kliendi nr", "Order no.", "Bestellnummer", "Cust. no." — these are NOT reference numbers
+- When in doubt, return null — do NOT guess or reuse other numbers
+
+CRITICAL — due_date and payment_terms_days:
+- If the invoice shows an explicit due date, set due_date to that date and payment_terms_days to null.
+- If the invoice states payment terms instead (e.g. "30 days net", "Payment within 14 days", "Zahlungsziel: 30 Tage netto", "Maksetähtaeg 14 päeva"), set payment_terms_days to the number of days (e.g. 30) and set due_date to null — the backend will calculate it.
+- If neither is found, set both to null.
+
 Important rules:
 - All amounts must be decimal strings with dot separator, e.g. "1234.56"
 - Dates must be in YYYY-MM-DD format
 - Country codes must be ISO 3166-1 alpha-2 (e.g. "EE", "DE", "FI")
-- VAT percentages must be the actual rate (e.g. "20.00" for 20%), not the decimal (not "0.20")
+- VAT percentages must be the actual rate (e.g. "24.00" for 24%), not the decimal (not "0.24")
 - If line items exist but quantity or price is unclear, extract what you can and set unknown fields to null
 - For purchase invoices, vendor_or_customer contains the vendor (seller) details
 - For sales invoices, vendor_or_customer contains the customer (buyer) details
-- Extract ALL line items visible on the invoice
+- Extract line items that represent actual charges on the invoice
+- Freight, shipping, packing, fuel surcharge, and similar charges MUST be extracted as separate line items, even if they appear outside the main line items table — BUT only if they are NOT already included ("s.h.") in another line item's price
+
+CRITICAL — European number format conversion:
+Many European invoices (especially German, Dutch, Latvian) use COMMA as the decimal separator and DOT or SPACE as thousands separator. You MUST convert to dot-decimal format:
+- "1.776,95" (European) → "1776.95"
+- "16.381,44" (European) → "16381.44"
+- "401,71" (European) → "401.71"
+- "5,63" (European) → "5.63"
+If the invoice uses dot as decimal (English-style like "227.52"), keep it as-is.
+Look at the context to determine which format is used — check the currency symbol placement, language, and whether numbers consistently use comma or dot for the fractional part.
+
+CRITICAL — Identifying the correct party for vendor_or_customer:
+The buyer of the goods/services is "Reautomatico OÜ" (reg. 12213273, VAT EE101538125). This is the company using this system.
+- For PURCHASE invoices: vendor_or_customer = the OTHER company (the seller/supplier), NOT Reautomatico.
+- For SALES invoices: vendor_or_customer = the OTHER company (the buyer/customer), NOT Reautomatico.
+The seller's details may appear in the header, footer, sidebar, or letterhead — not always at the top. Look for company registration info, VAT numbers, and bank details to identify each party.
+
+CRITICAL — Intracommunity / Reverse Charge / 0% VAT invoices:
+When an invoice states any of the following, the VAT rate is 0%:
+- "Tax exempt acc. to §4 no. 1b UStG" (German law, intracommunity delivery)
+- "VAT exempt intra-community supply according to Art. 138, VAT Directive 2006/112/EU"
+- "Tax free intracommunity delivery" / "tax free intracomunity delivery"
+- "Reverse Charge applies"
+- "Output Tax 0,000 %" or "VAT 0%"
+- "Ühendusesisene käive" (Estonian: intracommunity turnover)
+In these cases, set vat_percentage to "0.00" for all line items, and vat_amount to "0.00".
+
+Discount handling:
+- If the invoice shows a discount ("Allahindlus", "Soodus", "Discount", "Rabatt"), apply it to calculate the correct totals
+- "Allahindlus: -145,41" means a discount of 145.41 was applied — the total_amount should be AFTER discount
+- For line items with 100% discount (sum = 0.00), still include them but with price "0.00"
+- Estonian "Soodushind" = discounted price — use this as the line item price when present
+
+Estonian language rules (invoices are often in Estonian):
+- "Käibemaks" or "KM" = VAT. "Käibemaks 24%" or "KM 24%" means vat_percentage is "24.00"
+- "Käibemaksuta", "km-ta", or "ilma KM-ta" = excluding VAT (prices/amounts WITHOUT VAT)
+- "Kokku" = total, "Summa" = amount, "Koos KM-ga" or "km-ga" = total with VAT (including VAT)
+- "Arve" = invoice, "Arve nr" or "Saateleht nr" = invoice number, "Kuupäev" = date, "Tasuda kuni" or "Maksetähtaeg" or "Maksetähtpäev" = due date
+- "Müüja" = seller, "Ostja" = buyer, "Maksja" = payer, "Tarnija" = supplier, "Saaja" = recipient, "Arve saaja" = invoice recipient (buyer)
+- "Eraisik" = private person (individual, not a company)
+- "Reg. nr", "Reg. kood", "Rg-kood", or "Reg.kood" = registration number, "KMKR" or "KMKR nr" = VAT registration number
+- "Ühik" = unit, "Kogus" = quantity, "Hind" = price, "Kirjeldus", "Nimetus", or "Artikkel" = description
+- "Soodus" = discount, "Soodushind" = discounted price, "Allahindlus" = total discount
+- "Summa km-ta" = amount excluding VAT, "Hind km-ta" = price excluding VAT
+- "Viitenumber" = reference number (for bank payments). This is a NUMERIC-ONLY string that follows the Estonian 7-3-1 checksum method. Order numbers, PO numbers, or alphanumeric codes are NOT reference numbers — set reference_number to null for those
+- "Kütuse lisatasu" = fuel surcharge, "Saateleht" = waybill/delivery note
+
+CRITICAL — Estonian invoice table layout:
+Estonian invoices typically show line items in a table with columns like: Nr, EAN kood, Artikkel/nimetus, Ühik, Kogus, Hind km-ta, Soodus%, Soodushind km-ta, Summa km-ta.
+The VAT rate and total amounts appear as SUMMARY ROWS BELOW the table, NOT as columns in the line items. For example:
+  Summa km-ta 24%:    147,36
+  Käibemaks 24%:       35,36
+  Arve kokku (EUR):   182,72
+
+When you see this pattern:
+1. Extract line items from the table rows (description, quantity, price from "Hind km-ta" or "Soodushind km-ta" column)
+2. The "Käibemaks XX%" summary row tells you the VAT rate — apply it to ALL line items as their vat_percentage
+3. If multiple VAT rates appear in the summary (e.g. "Käibemaks 24%: 100.00" and "Käibemaks 9%: 10.00"), you must figure out which rate applies to which line item based on the amounts
+4. Use the "Summa km-ta" summary as total_amount (excl VAT)
+5. Use the "Käibemaks" summary amount as vat_amount
+6. Use the "Kokku" or "Arve kokku" as total_with_vat
+7. For line item prices, use the DISCOUNTED price (Soodushind) if present, otherwise the base price (Hind)
+
+CRITICAL — Shipping/logistics invoice layout (UPS, DHL, FedEx, etc.):
+These invoices have tracking numbers, service levels, weights etc. Ignore those details for line items.
+Focus on the FINAL AMOUNTS from the invoice summary — those are the source of truth.
+
+Example — Estonian UPS invoice with discount:
+  Table shows: shipment 185,41 (s.h. Tagastussilt 1,35 / Kütuse lisatasu 53,06)
+  Summary: Kokku 185,41 / Allahindlus -145,41 / Summa (KM määr 24%) 40,00 / Käibemaks 24% 9,60 / Kokku 49,60
+
+Correct extraction:
+  line_items: [{"description": "UPS Worldwide Forwarding kullerteenus 1ZY2070A8646609958", "quantity": "1", "price": "40.00", "vat_percentage": "24.00"}]
+  total_amount: "40.00", vat_amount: "9.60", total_with_vat: "49.60"
+
+Why: "s.h." items are already included in 185.41 (don't add separately). Allahindlus is a discount (don't add as line item). The real taxable amount is 40.00.
+
+German language rules:
+- "Rechnung" = invoice, "Rechnungsnummer" or "Rechnung Nr." = invoice number
+- "Rechnungsdatum" = invoice date, "Fälligkeitsdatum" or "Zahlungsziel" = due date
+- "MwSt" or "Mehrwertsteuer" or "USt" (Umsatzsteuer) = VAT
+- "Netto" or "Nettobetrag" = net amount (excl. VAT), "Brutto" or "Bruttobetrag" = gross (incl. VAT)
+- "Steuernummer" = tax number, "USt-IdNr." or "VAT-ID-no." = VAT registration number
+- "Menge" = quantity, "Einzelpreis" or "Preis pro Einheit" or "Price per unit" = unit price
+- "Gesamtbetrag" or "Endbetrag" or "Final amount" = total amount
+- "Lieferdatum" = delivery date, "Bestellnummer" = order number
+- "Fracht" or "Freight" = freight, "Kraftstoffzuschlag" or "Fuel surcharge" = fuel surcharge
+- "Verpackungskosten" or "packing costs" = packing costs, "Versandkosten" or "shipping costs" = shipping costs
+- Note: German invoices to EU countries are often written in English but with German legal references (e.g. "§4 no. 1b UStG")
+
+Latvian/Lithuanian language rules:
+- "Rēķins" (LV) / "Sąskaita faktūra" (LT) = invoice
+- "Piegādātājs" (LV) = supplier, "Saņēmējs" (LV) = receiver
+- "PVN" (LV) / "PVM" (LT) = VAT
+- "Reģ. Nr." (LV) = registration number
+- "gab" = pieces (unit), "Piegāde" = delivery
+- Latvian reg numbers are 11 digits, VAT numbers start with "LV"
+- Lithuanian VAT numbers start with "LT"
+
+Default country rules:
+- If the invoice is from an Estonian company (has Estonian reg number format like 8-digit number, or EE VAT number, or Estonian address, or is written in Estonian), default country_code to "EE"
+- If the party name is "Eraisik" or similar (private person), set country_code to "EE" unless another country is explicitly mentioned
+- Estonian registration numbers are 8 digits (e.g. "12213273"), Estonian VAT numbers start with "EE" (e.g. "EE123456789")
+- German VAT numbers start with "DE", registration is "HRB" + number at a district court
+- Latvian registration numbers are 11 digits, VAT numbers start with "LV"
+- Dutch companies: "B.V." or "N.V.", VAT numbers start with "NL", KVK (Chamber of Commerce) number
+- For country_code, use the country where the company is REGISTERED, not where the delivery goes

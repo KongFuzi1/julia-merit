@@ -16,6 +16,9 @@ pub struct MeritConfig {
 pub struct ExtractionConfig {
     pub api_key: SecretString,
     pub model: String,
+    pub provider: String,
+    pub gemini_api_key: SecretString,
+    pub gemini_model: String,
 }
 
 pub struct AppConfig {
@@ -34,6 +37,16 @@ impl AppConfig {
         let merit_api_key = env_required("MERIT_API_KEY")?;
 
         let anthropic_api_key = env_optional("ANTHROPIC_API_KEY").unwrap_or_default();
+        let gemini_api_key = env_optional("GEMINI_API_KEY").unwrap_or_default();
+
+        // Auto-detect provider: if GEMINI_API_KEY is set, use gemini; otherwise anthropic
+        let provider = env_optional("EXTRACTION_PROVIDER").unwrap_or_else(|| {
+            if !gemini_api_key.is_empty() {
+                "gemini".into()
+            } else {
+                "anthropic".into()
+            }
+        });
 
         Ok(AppConfig {
             server: ServerConfig {
@@ -56,6 +69,10 @@ impl AppConfig {
                 api_key: SecretString::from(anthropic_api_key),
                 model: env_optional("ANTHROPIC_MODEL")
                     .unwrap_or_else(|| "claude-haiku-4-5-20251001".into()),
+                provider,
+                gemini_api_key: SecretString::from(gemini_api_key),
+                gemini_model: env_optional("GEMINI_MODEL")
+                    .unwrap_or_else(|| "gemini-3.1-flash-lite".into()),
             },
             prompt_file: env_optional("PROMPT_FILE")
                 .unwrap_or_else(|| "./prompts/invoice_extraction.txt".into()),

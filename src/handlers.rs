@@ -5,11 +5,25 @@ use serde::{Deserialize, Serialize};
 use tracing::info;
 
 use crate::errors::AppError;
-use crate::extraction::{ExtractedInvoice, ExtractionInput};
+use crate::extraction::{ExtractedInvoice, ExtractionInput, UsageMetadata};
 use crate::mapping;
 use crate::merit::tax_cache::resolve_tax_id;
+use crate::merit::types::TaxEntry;
 use crate::types::InvoiceType;
-use crate::AppState;
+use crate::{AppState, TaxCacheStatus};
+
+async fn snapshot_tax_cache(state: &AppState) -> Result<Vec<TaxEntry>, AppError> {
+    let guard = state.tax_cache.read().await;
+    match &*guard {
+        TaxCacheStatus::Loaded(taxes) => Ok(taxes.clone()),
+        TaxCacheStatus::Loading => Err(AppError::ServiceUnavailable(
+            "Merit tax rates are still loading. Try again in a few seconds.".into(),
+        )),
+        TaxCacheStatus::Failed(e) => Err(AppError::ServiceUnavailable(format!(
+            "Cannot connect to Merit Aktiva: {e}. Check your Merit API ID and Key, then restart the app."
+        ))),
+    }
+}
 
 const MAX_PDF_SIZE: usize = 10 * 1024 * 1024; // 10 MB
 
@@ -19,6 +33,7 @@ const MAX_PDF_SIZE: usize = 10 * 1024 * 1024; // 10 MB
 pub struct ParseResponse {
     pub invoice_type: InvoiceType,
     pub data: ExtractedInvoice,
+    pub usage: UsageMetadata,
 }
 
 pub async fn parse_invoice(
@@ -70,11 +85,12 @@ pub async fn parse_invoice(
         filename: filename.as_deref(),
     };
 
-    let extracted = state.extractor.extract(input).await?;
+    let result = state.extractor.extract(input).await?;
 
     Ok(Json(ParseResponse {
-        invoice_type: extracted.invoice_type,
-        data: extracted,
+        invoice_type: result.invoice.invoice_type,
+        data: result.invoice,
+        usage: result.usage,
     }))
 }
 
@@ -102,9 +118,9 @@ pub async fn submit_sales(
 ) -> Result<Json<SubmitResponse>, AppError> {
     info!("submitting sales invoice to Merit");
 
-    let tax_cache = state.tax_cache.clone();
+    let taxes = snapshot_tax_cache(&state).await?;
     let tax_resolver = move |pct: Decimal| -> Option<String> {
-        resolve_tax_id(&tax_cache, pct)
+        resolve_tax_id(&taxes, pct)
     };
 
     let merit_invoice = mapping::to_sales_invoice(&req.data, &tax_resolver)?;
@@ -125,9 +141,9 @@ pub async fn submit_purchase(
 ) -> Result<Json<SubmitResponse>, AppError> {
     info!("submitting purchase invoice to Merit");
 
-    let tax_cache = state.tax_cache.clone();
+    let taxes = snapshot_tax_cache(&state).await?;
     let tax_resolver = move |pct: Decimal| -> Option<String> {
-        resolve_tax_id(&tax_cache, pct)
+        resolve_tax_id(&taxes, pct)
     };
 
     let merit_invoice = mapping::to_purchase_invoice(&req.data, &tax_resolver)?;
@@ -160,17 +176,29 @@ pub async fn health() -> Json<HealthResponse> {
 pub struct ReadyResponse {
     pub status: &'static str,
     pub tax_rates_loaded: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 pub async fn ready(State(state): State<AppState>) -> Json<ReadyResponse> {
-    Json(ReadyResponse {
-        status: if state.tax_cache.is_empty() {
-            "not_ready"
-        } else {
-            "ready"
-        },
-        tax_rates_loaded: state.tax_cache.len(),
-    })
+    let guard = state.tax_cache.read().await;
+    match &*guard {
+        TaxCacheStatus::Loaded(taxes) => Json(ReadyResponse {
+            status: "ready",
+            tax_rates_loaded: taxes.len(),
+            error: None,
+        }),
+        TaxCacheStatus::Loading => Json(ReadyResponse {
+            status: "loading",
+            tax_rates_loaded: 0,
+            error: None,
+        }),
+        TaxCacheStatus::Failed(e) => Json(ReadyResponse {
+            status: "failed",
+            tax_rates_loaded: 0,
+            error: Some(e.clone()),
+        }),
+    }
 }
 
 // --- Tax rates endpoint (for frontend) ---
@@ -183,9 +211,11 @@ pub struct TaxRateInfo {
     pub percentage: Decimal,
 }
 
-pub async fn get_tax_rates(State(state): State<AppState>) -> Json<Vec<TaxRateInfo>> {
-    let rates: Vec<TaxRateInfo> = state
-        .tax_cache
+pub async fn get_tax_rates(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<TaxRateInfo>>, AppError> {
+    let taxes = snapshot_tax_cache(&state).await?;
+    let rates: Vec<TaxRateInfo> = taxes
         .iter()
         .map(|t| TaxRateInfo {
             id: t.id.clone(),
@@ -194,5 +224,5 @@ pub async fn get_tax_rates(State(state): State<AppState>) -> Json<Vec<TaxRateInf
             percentage: t.tax_pct,
         })
         .collect();
-    Json(rates)
+    Ok(Json(rates))
 }

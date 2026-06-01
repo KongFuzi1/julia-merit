@@ -1,3 +1,28 @@
+# Rust build artifacts
 /target
+
+# Secrets & local config — NEVER commit
 .env
+.env.local
+*.pem
+*.key
+
+# Real invoices / third-party business data — keep out of the repo
 *.pdf
+*.PDF
+*.zip
+MeritInvoices.zip
+
+# Compiled launcher binary (built by `cargo build`)
+/julia-merit
+
+# Agentic tooling — framework noise, not part of the project
+.claude/
+_bmad/
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
